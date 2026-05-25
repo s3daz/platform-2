@@ -1,0 +1,263 @@
+import { createClient } from '@supabase/supabase-js';
+
+const supabaseUrl = (import.meta as any).env?.VITE_SUPABASE_URL || '';
+const supabaseAnonKey = (import.meta as any).env?.VITE_SUPABASE_ANON_KEY || '';
+
+// Create the Supabase client if credentials exist
+export const supabase = supabaseUrl && supabaseAnonKey 
+  ? createClient(supabaseUrl, supabaseAnonKey) 
+  : null;
+
+/**
+ * Checks if Supabase integration is currently active and configured
+ */
+export const isSupabaseConfigured = (): boolean => {
+  return !!supabase;
+};
+
+/**
+ * Gets or creates a unique client-side backup ID for anonymous cloud sync.
+ * This guarantees progress persistence even without email registration.
+ */
+export const getOrInitSyncUserId = (): string => {
+  let userId = localStorage.getItem('qudrat_cloud_sync_user_id');
+  if (!userId) {
+    userId = 'qudrat_usr_' + Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
+    localStorage.setItem('qudrat_cloud_sync_user_id', userId);
+  }
+  return userId;
+};
+
+/**
+ * SQL commands needed to build the Supabase database.
+ * The user can copy this directly to the Supabase SQL editor.
+ */
+export const SUPABASE_SETUP_SQL = `-- 1. جدول حفظ التقدم في الأسئلة التدريبية
+CREATE TABLE IF NOT EXISTS public.user_solved_practices (
+    id BIGSERIAL PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    question_id INT NOT NULL,
+    chosen_key TEXT NOT NULL,
+    is_correct BOOLEAN NOT NULL,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_user_practice_uniq ON public.user_solved_practices (user_id, question_id);
+
+-- 2. جدول حفظ بطاقات الاستذكار المفضلة
+CREATE TABLE IF NOT EXISTS public.user_saved_flashcards (
+    id BIGSERIAL PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    flashcard_id INT NOT NULL,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_user_flashcard_uniq ON public.user_saved_flashcards (user_id, flashcard_id);
+
+-- 3. جدول حفظ نتائج الاختبارات التجريبية الشاملة
+CREATE TABLE IF NOT EXISTS public.user_exam_attempts (
+    id BIGSERIAL PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    score_percent INT NOT NULL,
+    correct_count INT NOT NULL,
+    total_count INT NOT NULL,
+    time_spent_seconds INT NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+-- تفعيل سياسات الوصول الحر للمطور (أو يمكن تقييدها ببيانات المستخدم)
+ALTER TABLE public.user_solved_practices ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.user_saved_flashcards ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.user_exam_attempts ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "Access solved practices" ON public.user_solved_practices FOR ALL USING (true) WITH CHECK (true);
+CREATE POLICY "Access saved flashcards" ON public.user_saved_flashcards FOR ALL USING (true) WITH CHECK (true);
+CREATE POLICY "Access exam attempts" ON public.user_exam_attempts FOR ALL USING (true);
+`;
+
+/**
+ * Sync solved practices to Supabase
+ */
+export async function syncSolvedPracticesToCloud(
+  solved: Record<number, { chosenKey: string; isCorrect: boolean }>
+): Promise<boolean> {
+  if (!supabase) return false;
+  try {
+    const userId = getOrInitSyncUserId();
+    const rows = Object.entries(solved).map(([qId, data]) => ({
+      user_id: userId,
+      question_id: parseInt(qId),
+      chosen_key: data.chosenKey,
+      is_correct: data.isCorrect,
+    }));
+
+    if (rows.length === 0) return true;
+
+    // Use upsert matching our user_id + question_id unique constraints
+    const { error } = await supabase
+      .from('user_solved_practices')
+      .upsert(rows, { onConflict: 'user_id,question_id' });
+
+    if (error) {
+      console.error('Supabase solved practices sync error:', error);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.error('Failed to sync solved practices:', err);
+    return false;
+  }
+}
+
+/**
+ * Fetch solved practices from Supabase
+ */
+export async function fetchSolvedPracticesFromCloud(): Promise<Record<number, { chosenKey: string; isCorrect: boolean }> | null> {
+  if (!supabase) return null;
+  try {
+    const userId = getOrInitSyncUserId();
+    const { data, error } = await supabase
+      .from('user_solved_practices')
+      .select('question_id, chosen_key, is_correct')
+      .eq('user_id', userId);
+
+    if (error) {
+      console.error('Supabase solved practices fetch error:', error);
+      return null;
+    }
+
+    const result: Record<number, { chosenKey: string; isCorrect: boolean }> = {};
+    data.forEach((row: any) => {
+      result[row.question_id] = {
+        chosenKey: row.chosen_key,
+        isCorrect: row.is_correct
+      };
+    });
+    return result;
+  } catch (err) {
+    console.error('Failed to fetch solved practices:', err);
+    return null;
+  }
+}
+
+/**
+ * Sync saved flashcards to Supabase
+ */
+export async function syncSavedFlashcardsToCloud(flashcardIds: number[]): Promise<boolean> {
+  if (!supabase) return false;
+  try {
+    const userId = getOrInitSyncUserId();
+    
+    // First clear existing flashcard favorites for this user
+    const { error: deleteError } = await supabase
+      .from('user_saved_flashcards')
+      .delete()
+      .eq('user_id', userId);
+
+    if (deleteError) {
+      console.error('Supabase flashcards clear error:', deleteError);
+      return false;
+    }
+
+    if (flashcardIds.length === 0) return true;
+
+    const rows = flashcardIds.map(fId => ({
+      user_id: userId,
+      flashcard_id: fId
+    }));
+
+    const { error: insertError } = await supabase
+      .from('user_saved_flashcards')
+      .insert(rows);
+
+    if (insertError) {
+      console.error('Supabase flashcards insert error:', insertError);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.error('Failed to sync saved flashcards:', err);
+    return false;
+  }
+}
+
+/**
+ * Fetch saved flashcards from Supabase
+ */
+export async function fetchSavedFlashcardsFromCloud(): Promise<number[] | null> {
+  if (!supabase) return null;
+  try {
+    const userId = getOrInitSyncUserId();
+    const { data, error } = await supabase
+      .from('user_saved_flashcards')
+      .select('flashcard_id')
+      .eq('user_id', userId);
+
+    if (error) {
+      console.error('Supabase flashcards fetch error:', error);
+      return null;
+    }
+
+    return data.map((row: any) => row.flashcard_id);
+  } catch (err) {
+    console.error('Failed to fetch saved flashcards:', err);
+    return null;
+  }
+}
+
+/**
+ * Save comprehensive exam result to Supabase
+ */
+export async function saveExamAttemptToCloud(attempt: {
+  scorePercent: number;
+  correctCount: number;
+  totalCount: number;
+  timeSpentSeconds: number;
+}): Promise<boolean> {
+  if (!supabase) return false;
+  try {
+    const userId = getOrInitSyncUserId();
+    const { error } = await supabase
+      .from('user_exam_attempts')
+      .insert({
+        user_id: userId,
+        score_percent: attempt.scorePercent,
+        correct_count: attempt.correctCount,
+        total_count: attempt.totalCount,
+        time_spent_seconds: attempt.timeSpentSeconds
+      });
+
+    if (error) {
+      console.error('Supabase exam attempt save error:', error);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.error('Failed to save exam attempt:', err);
+    return false;
+  }
+}
+
+/**
+ * Fetch exam history from Supabase
+ */
+export async function fetchExamAttemptsFromCloud(): Promise<any[] | null> {
+  if (!supabase) return null;
+  try {
+    const userId = getOrInitSyncUserId();
+    const { data, error } = await supabase
+      .from('user_exam_attempts')
+      .select('score_percent, correct_count, total_count, time_spent_seconds, created_at')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      console.error('Supabase exam attempts fetch error:', error);
+      return null;
+    }
+    return data;
+  } catch (err) {
+    console.error('Failed to fetch exam attempts:', err);
+    return null;
+  }
+}

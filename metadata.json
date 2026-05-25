@@ -1,0 +1,6 @@
+{
+  "name": "منصة اختبار القدرات",
+  "description": "منصة تعليمية متكاملة ومحاكاة شاملة لاختبار القدرات (الكمي واللفظي) بناءً على تجميعات وتسريبات آخر سنتين",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
