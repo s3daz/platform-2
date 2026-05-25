@@ -130,6 +130,11 @@ export default function App() {
   const [copiedSql, setCopiedSql] = useState(false);
   const isLoadedFromCloud = useRef(!isSupabaseConfigured());
 
+  // Set page document title dynamically to ensure correct naming
+  useEffect(() => {
+    document.title = "منصة اختبار القدرات";
+  }, []);
+
   // First, fetch and load from Cloud if configured
   useEffect(() => {
     if (isSupabaseConfigured()) {
