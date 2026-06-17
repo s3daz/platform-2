@@ -16,10 +16,22 @@ export const isSupabaseConfigured = (): boolean => {
 };
 
 /**
- * Gets or creates a unique client-side backup ID for anonymous cloud sync.
- * This guarantees progress persistence even without email registration.
+ * Gets or creates a unique client-side backup ID for anonymous cloud sync,
+ * but prioritizes matching to the authenticated student's email to tie records.
  */
 export const getOrInitSyncUserId = (): string => {
+  try {
+    const cached = localStorage.getItem('qudrat_auth_user');
+    if (cached) {
+      const user = JSON.parse(cached);
+      if (user && user.email) {
+        return user.email; // Linked directly to registered student's email address
+      }
+    }
+  } catch (e) {
+    console.error("Failed to parse cached user for sync ID:", e);
+  }
+
   let userId = localStorage.getItem('qudrat_cloud_sync_user_id');
   if (!userId) {
     userId = 'qudrat_usr_' + Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
@@ -32,7 +44,15 @@ export const getOrInitSyncUserId = (): string => {
  * SQL commands needed to build the Supabase database.
  * The user can copy this directly to the Supabase SQL editor.
  */
-export const SUPABASE_SETUP_SQL = `-- 1. جدول حفظ التقدم في الأسئلة التدريبية
+export const SUPABASE_SETUP_SQL = `-- 0. جدول بيانات ملف الطالب الشخصي
+CREATE TABLE IF NOT EXISTS public.students_profiles (
+    email TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    target_score TEXT,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 1. جدول حفظ التقدم في الأسئلة التدريبية
 CREATE TABLE IF NOT EXISTS public.user_solved_practices (
     id BIGSERIAL PRIMARY KEY,
     user_id TEXT NOT NULL,
@@ -66,14 +86,78 @@ CREATE TABLE IF NOT EXISTS public.user_exam_attempts (
 );
 
 -- تفعيل سياسات الوصول الحر للمطور (أو يمكن تقييدها ببيانات المستخدم)
+ALTER TABLE public.students_profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.user_solved_practices ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.user_saved_flashcards ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.user_exam_attempts ENABLE ROW LEVEL SECURITY;
 
+CREATE POLICY "Access profiles" ON public.students_profiles FOR ALL USING (true) WITH CHECK (true);
 CREATE POLICY "Access solved practices" ON public.user_solved_practices FOR ALL USING (true) WITH CHECK (true);
 CREATE POLICY "Access saved flashcards" ON public.user_saved_flashcards FOR ALL USING (true) WITH CHECK (true);
-CREATE POLICY "Access exam attempts" ON public.user_exam_attempts FOR ALL USING (true);
+CREATE POLICY "Access exam attempts" ON public.user_exam_attempts FOR ALL USING (true) WITH CHECK (true);
 `;
+
+/**
+ * Saves or updates student profile in Supabase
+ */
+export async function saveStudentProfile(user: {
+  name: string;
+  email: string;
+  targetScore?: string;
+}): Promise<boolean> {
+  if (!supabase) return false;
+  try {
+    const { error } = await supabase
+      .from('students_profiles')
+      .upsert({
+        email: user.email,
+        name: user.name,
+        target_score: user.targetScore || '',
+        updated_at: new Date().toISOString()
+      }, { onConflict: 'email' });
+
+    if (error) {
+      console.error('Supabase save student profile error:', error);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.error('Failed to save student profile:', err);
+    return false;
+  }
+}
+
+/**
+ * Fetches student profile from Supabase
+ */
+export async function fetchStudentProfile(email: string): Promise<{
+  name: string;
+  email: string;
+  targetScore?: string;
+} | null> {
+  if (!supabase) return null;
+  try {
+    const { data, error } = await supabase
+      .from('students_profiles')
+      .select('name, email, target_score')
+      .eq('email', email)
+      .maybeSingle();
+
+    if (error) {
+      console.error('Supabase fetch student profile error:', error);
+      return null;
+    }
+    if (!data) return null;
+    return {
+      name: data.name,
+      email: data.email,
+      targetScore: data.target_score
+    };
+  } catch (err) {
+    console.error('Failed to fetch student profile:', err);
+    return null;
+  }
+}
 
 /**
  * Sync solved practices to Supabase
