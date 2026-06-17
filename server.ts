@@ -12,6 +12,14 @@ async function startServer() {
 
   app.use(express.json());
 
+  // Safe configuration endpoint to deliver environment variables to the web app
+  app.get("/api/config", (req, res) => {
+    res.json({
+      supabaseUrl: process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || "",
+      supabaseAnonKey: process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || ""
+    });
+  });
+
 // AI Explain Endpoint
   app.post("/api/explain-question", async (req, res) => {
     const { questionText, options, correctAnswer, explanation, category } = req.body;

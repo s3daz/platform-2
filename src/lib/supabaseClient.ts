@@ -1,10 +1,10 @@
 import { createClient } from '@supabase/supabase-js';
 
-const supabaseUrl = (import.meta as any).env?.VITE_SUPABASE_URL || '';
-const supabaseAnonKey = (import.meta as any).env?.VITE_SUPABASE_ANON_KEY || '';
+let supabaseUrl = (import.meta as any).env?.VITE_SUPABASE_URL || localStorage.getItem('qudrat_cached_supabase_url') || '';
+let supabaseAnonKey = (import.meta as any).env?.VITE_SUPABASE_ANON_KEY || localStorage.getItem('qudrat_cached_supabase_anon_key') || '';
 
 // Create the Supabase client if credentials exist
-export const supabase = supabaseUrl && supabaseAnonKey 
+export let supabase = supabaseUrl && supabaseAnonKey 
   ? createClient(supabaseUrl, supabaseAnonKey) 
   : null;
 
@@ -14,6 +14,32 @@ export const supabase = supabaseUrl && supabaseAnonKey
 export const isSupabaseConfigured = (): boolean => {
   return !!supabase;
 };
+
+/**
+ * Dynamically updates the Supabase client at startup or login
+ */
+export async function initializeSupabaseConfig(): Promise<boolean> {
+  try {
+    const res = await fetch('/api/config');
+    if (res.ok) {
+      const config = await res.json();
+      if (config.supabaseUrl && config.supabaseAnonKey) {
+        if (config.supabaseUrl !== supabaseUrl || config.supabaseAnonKey !== supabaseAnonKey || !supabase) {
+          supabaseUrl = config.supabaseUrl;
+          supabaseAnonKey = config.supabaseAnonKey;
+          localStorage.setItem('qudrat_cached_supabase_url', supabaseUrl);
+          localStorage.setItem('qudrat_cached_supabase_anon_key', supabaseAnonKey);
+          supabase = createClient(supabaseUrl, supabaseAnonKey);
+          console.log("Supabase client dynamically initialized from backend variables successfully! 🚀");
+        }
+        return true;
+      }
+    }
+  } catch (err) {
+    console.error("Failed to dynamically fetch and initialize Supabase variables:", err);
+  }
+  return !!supabase;
+}
 
 /**
  * Gets or creates a unique client-side backup ID for anonymous cloud sync,
@@ -343,5 +369,141 @@ export async function fetchExamAttemptsFromCloud(): Promise<any[] | null> {
   } catch (err) {
     console.error('Failed to fetch exam attempts:', err);
     return null;
+  }
+}
+
+/**
+ * Translates standard Supabase auth messages to beautiful friendly Arabic.
+ */
+export function translateAuthError(errorMessage: string): string {
+  if (!errorMessage) return 'حدث خطأ ما أثناء المصادقة.';
+  
+  const lowerMsg = errorMessage.toLowerCase();
+  
+  if (lowerMsg.includes('invalid login credentials') || lowerMsg.includes('invalid credentials')) {
+    return 'البريد الإلكتروني أو كلمة المرور غير صحيحة. يرجى التأكد من كتابة البيانات بشكل مطابق للحساب الذي أنشأته. إذا قمت بإنشاء حساب للتو، يرجى تفعيل البريد الإلكتروني من خلال الرابط المرسل إليك، أو يمكنك تعطيل خيار "تأكيد البريد الإلكتروني" (Confirm Email) من لوحة تحكم Supabase الخاصة بك عبر إعدادات (Auth -> Providers -> Email -> Confirm email) للسماح بتسجيل الدخول الفوري دون حاجة لتفعيل البريد.';
+  }
+  if (lowerMsg.includes('user already registered') || lowerMsg.includes('already exists')) {
+    return 'هذا البريد الإلكتروني مسجل بالفعل لدينا. حاول تسجيل الدخول بدلاً من ذلك.';
+  }
+  if (lowerMsg.includes('password should be') || lowerMsg.includes('at least 6 characters')) {
+    return 'يجب أن تكون كلمة المرور مكونة من 6 رموز/خانات على الأقل لدواعي حماية الحساب.';
+  }
+  if (lowerMsg.includes('email rate limit exceeded')) {
+    return 'لقد تجاوزت الحد المسموح به لإرسال رسائل البريد الإلكتروني. يرجى المحاولة بعد قليل.';
+  }
+  if (lowerMsg.includes('user_already_exists') || lowerMsg.includes('user already exists')) {
+    return 'البريد الإلكتروني مسجل بالفعل لديهم حساب بالمنصة.';
+  }
+  if (lowerMsg.includes('database error')) {
+    return 'حدث خطأ بقاعدة بيانات الخادم. يرجى المحاولة لاحقاً.';
+  }
+  if (lowerMsg.includes('signup requires a valid email')) {
+    return 'يرجى إدخال بريد إلكتروني حقيقي وصالح.';
+  }
+  if (lowerMsg.includes('network error') || lowerMsg.includes('failed to fetch')) {
+    return 'عذراً، فشل الاتصال بالشبكة. يرجى التحقق من اتصالك بالإنترنت.';
+  }
+
+  return `حدث خطأ: ${errorMessage}`;
+}
+
+/**
+ * Perform real secure Student registration/signup in Supabase Auth
+ */
+export async function signUpStudent(user: {
+  name: string;
+  email: string;
+  password?: string;
+  targetScore?: string;
+}): Promise<{ success: boolean; sessionMessage?: string; error?: string; user?: any }> {
+  if (!supabase) {
+    return { success: false, error: 'لم يتم ربط قاعدة البيانات Supabase بشكل صحيح بالمنصة بعد.' };
+  }
+  try {
+    const { data, error } = await supabase.auth.signUp({
+      email: user.email,
+      password: user.password || '',
+      options: {
+        data: {
+          name: user.name,
+          target_score: user.targetScore || '',
+        }
+      }
+    });
+
+    if (error) {
+      console.error('Supabase Auth signUp error:', error);
+      return { success: false, error: translateAuthError(error.message) };
+    }
+
+    // Save profile to students_profiles table as well, to ensure data is mirrored correctly
+    await saveStudentProfile({
+      name: user.name,
+      email: user.email,
+      targetScore: user.targetScore
+    });
+
+    if (!data.session && data.user) {
+      // If user is returned but session is empty, it means email confirmation is active in Supabase!
+      return {
+        success: true,
+        sessionMessage: 'تم إنشاء الحساب بنجاح! تم إرسال رابط تأكيد وتفعيل الحساب إلى بريدك الإلكتروني. يرجى مراجعة بريدك وتأكيده للبدء.',
+        user: { name: user.name, email: user.email, targetScore: user.targetScore }
+      };
+    }
+
+    return {
+      success: true,
+      user: {
+        name: user.name,
+        email: user.email,
+        targetScore: user.targetScore
+      }
+    };
+  } catch (err: any) {
+    console.error('Unexpected exception during signUp:', err);
+    return { success: false, error: err.message || 'حدث خطأ مبهم أثناء إنشاء الحساب.' };
+  }
+}
+
+/**
+ * Perform real secure Student login/signIn in Supabase Auth
+ */
+export async function signInStudent(email: string, password?: string): Promise<{ success: boolean; error?: string; user?: any }> {
+  if (!supabase) {
+    return { success: false, error: 'لم يتم ربط قاعدة البيانات Supabase بشكل صحيح بالمنصة بعد.' };
+  }
+  try {
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email: email,
+      password: password || '',
+    });
+
+    if (error) {
+      console.error('Supabase Auth signIn error:', error);
+      return { success: false, error: translateAuthError(error.message) };
+    }
+
+    // Fetch the detailed student profile from students_profiles table
+    let profile = await fetchStudentProfile(email);
+    if (!profile && data.user) {
+      // Fallback to user metadata if profile table doesn't have it yet
+      profile = {
+        name: data.user.user_metadata?.name || email.split('@')[0] || 'طالب متميز',
+        email: email,
+        targetScore: data.user.user_metadata?.target_score || '+95'
+      };
+      // Save it now to sync
+      await saveStudentProfile(profile);
+    }
+
+    return {
+      success: true,
+      user: profile
+    };
+  } catch (err: any) {
+    console.error('Unexpected exception during signIn:', err);
+    return { success: false, error: err.message || 'حدث خطأ أثناء تسجيل الدخول.' };
   }
 }

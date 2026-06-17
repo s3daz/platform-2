@@ -74,7 +74,8 @@ import {
   fetchExamAttemptsFromCloud,
   getOrInitSyncUserId,
   SUPABASE_SETUP_SQL,
-  saveStudentProfile
+  saveStudentProfile,
+  initializeSupabaseConfig
 } from './lib/supabaseClient';
 
 
@@ -754,6 +755,9 @@ export default function App() {
   const [currentUnitIndex, setCurrentUnitIndex] = useState<number>(0);
   const [unitUserAnswers, setUnitUserAnswers] = useState<Record<number, string>>({}); // index -> selected key
   const [unitExamCompleted, setUnitExamCompleted] = useState<boolean>(false);
+  const [reviewFilter, setReviewFilter] = useState<'all' | 'correct' | 'incorrect'>('all');
+  const [sectionReviewFilter, setSectionReviewFilter] = useState<'all' | 'correct' | 'incorrect'>('all');
+  const [comprehensiveReviewFilter, setComprehensiveReviewFilter] = useState<'all' | 'correct' | 'incorrect'>('all');
 
   // Section Exam States ("اختبار القسم")
   const [activeSectionQuestions, setActiveSectionQuestions] = useState<Question[]>([]);
@@ -948,7 +952,7 @@ export default function App() {
   const [syncStatusMessage, setSyncStatusMessage] = useState<'success' | 'error' | 'syncing' | null>(null);
   const [showSupabaseConfigModal, setShowSupabaseConfigModal] = useState(false);
   const [copiedSql, setCopiedSql] = useState(false);
-  const isLoadedFromCloud = useRef(!isSupabaseConfigured());
+  const isLoadedFromCloud = useRef(false);
 
   // Set page document title dynamically to ensure correct naming
   useEffect(() => {
@@ -957,10 +961,11 @@ export default function App() {
 
   // First, fetch and load from Cloud if configured (whenever authUser changes, reload her profile data)
   useEffect(() => {
-    if (isSupabaseConfigured()) {
-      const loadInitialCloudData = async () => {
-        setSupabaseLoading(true);
-        try {
+    const loadInitialCloudData = async () => {
+      setSupabaseLoading(true);
+      try {
+        const hasSupabase = await initializeSupabaseConfig();
+        if (hasSupabase) {
           const [cloudSolved, cloudFlashcards, cloudExamAttempts] = await Promise.all([
             fetchSolvedPracticesFromCloud(),
             fetchSavedFlashcardsFromCloud(),
@@ -992,16 +997,16 @@ export default function App() {
           }
           setSyncStatusMessage('success');
           setTimeout(() => setSyncStatusMessage(null), 3500);
-        } catch (e) {
-          console.error("Supabase load error:", e);
-          setSyncStatusMessage('error');
-        } finally {
-          isLoadedFromCloud.current = true;
-          setSupabaseLoading(false);
         }
-      };
-      loadInitialCloudData();
-    }
+      } catch (e) {
+        console.error("Supabase load error:", e);
+        setSyncStatusMessage('error');
+      } finally {
+        isLoadedFromCloud.current = true;
+        setSupabaseLoading(false);
+      }
+    };
+    loadInitialCloudData();
   }, [authUser]);
 
   // Automatic writing to Cloud on local changes (only after first fetch has settled)
@@ -2898,20 +2903,24 @@ export default function App() {
 
                         {/* Interactive Feedback, Explanations & AI Explainer */}
                         {isAnswered && (
-                          <div className="bg-emerald-50/20 border border-emerald-500/15 rounded-2xl p-4 md:p-5 space-y-4 animate-fadeIn">
+                          <div className={`p-4 md:p-5 rounded-2xl space-y-4 animate-fadeIn border ${
+                            isCorrect 
+                              ? 'bg-emerald-50/40 border-emerald-500/20 dark:bg-emerald-950/20 dark:border-emerald-500/30' 
+                              : 'bg-rose-50/40 border-rose-500/20 dark:bg-rose-950/20 dark:border-rose-500/30'
+                          }`}>
                             {/* Correct/Incorrect Badge */}
                             <div className="flex items-center gap-2">
                               {isCorrect ? (
                                 <>
-                                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                                  <span className="text-emerald-800 font-black text-xs md:text-sm">
+                                  <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                  <span className="text-emerald-800 dark:text-emerald-300 font-black text-xs md:text-sm">
                                     أحسنت إجابة نموذجية! خيار متميز ومستحق 🌟
                                   </span>
                                 </>
                               ) : (
                                 <>
-                                  <XCircle className="w-4 h-4 text-rose-600 shrink-0" />
-                                  <span className="text-rose-800 font-black text-xs md:text-sm">
+                                  <XCircle className="w-4 h-4 text-rose-600 dark:text-rose-450 shrink-0" />
+                                  <span className="text-rose-800 dark:text-rose-300 font-black text-xs md:text-sm">
                                     إجابة خاطئة! لا بأس فالتعلم يَبنى على الاستدراك العلمي الفطن 🔍
                                   </span>
                                 </>
@@ -2920,24 +2929,28 @@ export default function App() {
 
                             {/* Direct Standard Explanation */}
                             <div className="space-y-1.5" id="lesson-quiz-detail-ex-box">
-                              <h4 className="text-xs font-black text-[#006f4c] flex items-center gap-1.5 pt-2 border-t border-emerald-500/10">
-                                <Info className="w-3.5 h-3.5 text-[#006f4c]" />
+                              <h4 className={`text-xs font-black flex items-center gap-1.5 pt-2 border-t ${
+                                isCorrect 
+                                  ? 'text-emerald-700 dark:text-emerald-400 border-emerald-500/10 dark:border-emerald-500/20' 
+                                  : 'text-rose-700 dark:text-rose-450 border-rose-500/10 dark:border-rose-500/20'
+                              }`}>
+                                <Info className="w-3.5 h-3.5" />
                                 <span>الشرح والتوضيح لحل قياس السريع:</span>
                               </h4>
-                              <p className="text-slate-700 text-xs leading-relaxed whitespace-pre-line select-text">
+                              <p className="text-slate-700 dark:text-slate-200 text-xs leading-relaxed whitespace-pre-line select-text">
                                 {currentQuestion.explanation}
                               </p>
                             </div>
 
                             {/* AI Tutor explain box integration */}
-                            <div className="pt-2 border-t border-emerald-500/10" id={`lesson-quiz-ai-box-${currentQuestion.id}`}>
+                            <div className={`pt-2 border-t ${isCorrect ? 'border-emerald-500/10 dark:border-emerald-500/20' : 'border-rose-500/10 dark:border-rose-500/20'}`} id={`lesson-quiz-ai-box-${currentQuestion.id}`}>
                               {aiExplanations[currentQuestion.id] ? (
-                                <div className="p-4 bg-indigo-50 border border-indigo-100 rounded-xl space-y-2 animate-fadeIn text-right">
-                                  <div className="flex items-center gap-2 text-indigo-800 font-black text-xs">
-                                    <Bot className="w-4 h-4 text-indigo-600 animate-pulse" />
+                                <div className="p-4 bg-indigo-50 border border-indigo-100 dark:bg-indigo-950/30 dark:border-indigo-500/20 rounded-xl space-y-2 animate-fadeIn text-right">
+                                  <div className="flex items-center gap-2 text-indigo-800 dark:text-indigo-300 font-black text-xs">
+                                    <Bot className="w-4 h-4 text-indigo-600 dark:text-indigo-400 animate-pulse" />
                                     <span>معلم القدرات الذكي (تفصيل بالذكاء) 🤖:</span>
                                   </div>
-                                  <div className="text-slate-700 text-xs md:text-sm leading-relaxed whitespace-pre-line select-text font-normal font-sans">
+                                  <div className="text-slate-700 dark:text-slate-200 text-xs md:text-sm leading-relaxed whitespace-pre-line select-text font-normal font-sans">
                                     {aiExplanations[currentQuestion.id]}
                                   </div>
                                 </div>
@@ -2952,7 +2965,7 @@ export default function App() {
                                     activeLessonQuiz.lessonName
                                   )}
                                   disabled={aiExplainingId === currentQuestion.id}
-                                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-100 hover:bg-indigo-100 transition-all cursor-pointer shadow-xs"
+                                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-100 dark:border-indigo-900/30 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-all cursor-pointer shadow-xs"
                                 >
                                   {aiExplainingId === currentQuestion.id ? (
                                     <>
@@ -3103,11 +3116,11 @@ export default function App() {
 
                                   <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
                                     {q.options?.map((opt) => {
-                                      let boxStyle = "bg-slate-50/50 text-slate-600 border border-slate-100";
+                                      let boxStyle = "bg-slate-50/50 text-slate-600 border border-slate-100 dark:bg-slate-800/40 dark:text-slate-300 dark:border-slate-800";
                                       if (opt.key === correct) {
-                                        boxStyle = "bg-emerald-50 text-emerald-800 border-emerald-200 font-bold";
+                                        boxStyle = "bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900/40 font-bold";
                                       } else if (opt.key === selected && isWrong) {
-                                        boxStyle = "bg-rose-50 text-rose-800 border-rose-200 font-bold";
+                                        boxStyle = "bg-rose-50 text-rose-800 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-900/40 font-bold";
                                       }
                                       return (
                                         <div key={opt.key} className={`p-2 rounded-lg border text-center ${boxStyle}`}>
@@ -3118,12 +3131,12 @@ export default function App() {
                                     })}
                                   </div>
 
-                                  <div className="p-3 bg-slate-50 rounded-xl space-y-1">
-                                    <div className="text-xs font-bold text-slate-650 flex items-center gap-1">
-                                      <Info className="w-3.5 h-3.5 text-slate-500" />
+                                  <div className="p-3 bg-slate-50 dark:bg-slate-800/50 rounded-xl space-y-1">
+                                    <div className="text-xs font-bold text-slate-600 dark:text-slate-350 flex items-center gap-1">
+                                      <Info className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
                                       <span>الشرح والتوضيح لحل قياس السريع:</span>
                                     </div>
-                                    <p className="text-slate-700 text-xs leading-relaxed whitespace-pre-line">
+                                    <p className="text-slate-700 dark:text-slate-200 text-xs leading-relaxed whitespace-pre-line">
                                       {q.explanation}
                                     </p>
                                   </div>
@@ -3131,12 +3144,12 @@ export default function App() {
                                   {/* AI helper in dashboard list */}
                                   <div className="pt-1.5" id={`results-list-ai-box-${q.id}`}>
                                     {aiExplanations[q.id] ? (
-                                      <div className="p-3 bg-indigo-50 border border-indigo-150 rounded-xl space-y-1 animate-fadeIn text-right">
-                                        <div className="flex items-center gap-1 text-indigo-800 font-black text-xs">
-                                          <Bot className="w-3.5 h-3.5 text-indigo-600" />
+                                      <div className="p-3 bg-indigo-50 dark:bg-indigo-950/30 border border-indigo-150 dark:border-indigo-900/40 rounded-xl space-y-1 animate-fadeIn text-right">
+                                        <div className="flex items-center gap-1 text-indigo-800 dark:text-indigo-300 font-black text-xs">
+                                          <Bot className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
                                           <span>شرح المعلم الإلكتروني 🤖:</span>
                                         </div>
-                                        <p className="text-slate-700 text-xs leading-relaxed whitespace-pre-line">
+                                        <p className="text-slate-700 dark:text-slate-200 text-xs leading-relaxed whitespace-pre-line">
                                           {aiExplanations[q.id]}
                                         </p>
                                       </div>
@@ -4249,6 +4262,7 @@ export default function App() {
                               onClick={() => {
                                 setUnitUserAnswers({});
                                 setCurrentUnitIndex(0);
+                                setReviewFilter('all');
                                 setUnitExamCompleted(false);
                               }}
                               className="px-6 py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-100 text-white dark:text-slate-900 font-bold text-xs sm:text-sm shadow-md transition-all active:scale-95 cursor-pointer flex items-center justify-center gap-2"
@@ -4261,6 +4275,7 @@ export default function App() {
                               onClick={() => {
                                 setActiveUnitExam(null);
                                 setUnitExamCompleted(false);
+                                setReviewFilter('all');
                                 setUnitUserAnswers({});
                               }}
                               className="px-6 py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-705 dark:text-slate-300 font-bold text-xs sm:text-sm transition-all active:scale-95 cursor-pointer flex items-center justify-center gap-1.5"
@@ -4493,120 +4508,182 @@ export default function App() {
 
                         {/* Detailed Solutions Review drawer */}
                         <div className="space-y-4" id="detailed-solutions-review-container">
-                          <h3 className="text-lg font-black text-slate-900 dark:text-white text-right flex items-center justify-start gap-2">
-                            <BookOpen className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
-                            <span>عرض وتفنيد الإجابات الفنية:</span>
-                          </h3>
+                          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-3" id="review-header-flex">
+                            <h3 className="text-lg font-black text-slate-900 dark:text-white text-right flex items-center justify-start gap-2">
+                              <BookOpen className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
+                              <span>عرض وتفنيد الإجابات الفنية:</span>
+                            </h3>
+
+                            {/* Filters button group */}
+                            <div className="flex flex-wrap items-center gap-2" id="review-filter-container">
+                              <button
+                                onClick={() => setReviewFilter('all')}
+                                className={`px-4 py-2 text-xs font-black rounded-xl transition-all duration-200 cursor-pointer ${
+                                  reviewFilter === 'all'
+                                    ? 'bg-indigo-600 text-white shadow-md'
+                                    : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-750 text-slate-700 dark:text-slate-300'
+                                }`}
+                              >
+                                عرض الكل ({activeUnitQuestions.length})
+                              </button>
+                              <button
+                                onClick={() => setReviewFilter('correct')}
+                                className={`px-4 py-2 text-xs font-black rounded-xl transition-all duration-200 cursor-pointer flex items-center gap-1.5 ${
+                                  reviewFilter === 'correct'
+                                    ? 'bg-emerald-600 text-white shadow-md'
+                                    : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-755 text-slate-700 dark:text-slate-300'
+                                }`}
+                              >
+                                <span>الصح ({activeUnitQuestions.filter((q, idx) => unitUserAnswers[idx] === q.correctAnswer).length})</span>
+                                <span className="text-[10px] opacity-90">✔</span>
+                              </button>
+                              <button
+                                onClick={() => setReviewFilter('incorrect')}
+                                className={`px-4 py-2 text-xs font-black rounded-xl transition-all duration-200 cursor-pointer flex items-center gap-1.5 ${
+                                  reviewFilter === 'incorrect'
+                                    ? 'bg-rose-600 text-white shadow-md'
+                                    : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-755 text-slate-700 dark:text-slate-300'
+                                }`}
+                              >
+                                <span>الخطأ ({activeUnitQuestions.filter((q, idx) => unitUserAnswers[idx] !== q.correctAnswer).length})</span>
+                                <span className="text-[10px] opacity-90">❌</span>
+                              </button>
+                            </div>
+                          </div>
 
                           <div className="space-y-4" id="review-cards-list">
-                            {activeUnitQuestions.map((question, idx) => {
-                              const selectedChoice = unitUserAnswers[idx];
-                              const isCorrect = selectedChoice === question.correctAnswer;
-                              
-                              return (
-                                <div 
-                                  key={`rev-card-${question.id}`}
-                                  className="bg-white border border-slate-200 dark:bg-slate-900 dark:border-slate-800/80 p-6 rounded-3xl space-y-5 shadow-xs text-right relative overflow-hidden"
-                                  id={`solution-review-card-${question.id}`}
-                                >
-                                  <div className="flex items-center justify-between gap-4" id="topbar">
-                                    <span className={`px-2.5 py-1 text-[10px] font-black tracking-wider uppercase rounded-lg ${
-                                      isCorrect 
-                                        ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400' 
-                                        : 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-400'
-                                    }`}>
-                                      {isCorrect ? 'إجابة صحيحة ✔' : 'إجابة خاطئة ❌'}
-                                    </span>
-                                    <span className="text-xs text-slate-400 dark:text-slate-500 font-bold font-mono">س{idx + 1}</span>
-                                  </div>
+                            {(() => {
+                              const filteredQuestionsWithIndices = activeUnitQuestions
+                                .map((question, originalIdx) => ({ question, originalIdx }))
+                                .filter(({ question, originalIdx }) => {
+                                  const selectedChoice = unitUserAnswers[originalIdx];
+                                  const isCorrect = selectedChoice === question.correctAnswer;
+                                  if (reviewFilter === 'correct') return isCorrect;
+                                  if (reviewFilter === 'incorrect') return !isCorrect;
+                                  return true;
+                                });
 
-                                  <p className="text-sm font-extrabold text-slate-800 dark:text-slate-200 leading-relaxed">
-                                    {question.questionText}
-                                  </p>
-
-                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3" id="choices font-sans">
-                                    {question.options?.map((opt) => {
-                                      const isSelected = selectedChoice === opt.key;
-                                      const isCorrectAnswer = question.correctAnswer === opt.key;
-                                      return (
-                                        <div
-                                          key={`sub-opt-${opt.key}`}
-                                          className={`p-3.5 rounded-xl border flex items-center gap-3 text-right text-xs sm:text-sm font-normal ${
-                                            isCorrectAnswer
-                                              ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/20 dark:bg-emerald-950/10 text-emerald-850 dark:text-emerald-400'
-                                              : isSelected
-                                                ? 'border-rose-300 dark:border-rose-800 bg-rose-50/20 dark:bg-rose-950/10 text-rose-850 dark:text-rose-450'
-                                                : 'border-slate-100 dark:border-slate-800'
-                                          }`}
-                                        >
-                                          <div className={`w-7 h-7 rounded-lg font-black text-xs flex items-center justify-center shrink-0 ${
-                                            isCorrectAnswer
-                                              ? 'bg-emerald-600 text-white'
-                                              : isSelected
-                                                ? 'bg-rose-500 text-white'
-                                                : 'bg-slate-55 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-                                          }`}>
-                                            {opt.key}
-                                          </div>
-                                          <span>{opt.text}</span>
-                                        </div>
-                                      );
-                                    })}
-                                  </div>
-
-                                  {/* Explanation banner */}
-                                  <div className="bg-emerald-50/30 border border-emerald-100/50 dark:bg-emerald-950/10 dark:border-emerald-900/30 p-5 rounded-2xl space-y-2" id="expl">
-                                    <h5 className="font-extrabold text-sm text-[#027a48] dark:text-emerald-450 flex items-center gap-1.5">
-                                      <CheckCircle2 className="w-4 h-4" />
-                                      <span>الشرح والتفسير العلمي للحل:</span>
-                                    </h5>
-                                    <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-350 leading-relaxed whitespace-pre-line font-sans font-normal">
-                                      {question.explanation}
+                              if (filteredQuestionsWithIndices.length === 0) {
+                                return (
+                                  <div className="text-center py-10 px-4 bg-slate-50 dark:bg-slate-900/40 rounded-3xl border border-slate-100 dark:border-slate-800/60" id="filter-empty-state">
+                                    <p className="text-sm font-bold text-slate-500 dark:text-slate-400">
+                                      {reviewFilter === 'correct' 
+                                        ? 'لم تُجب على أي من الأسئلة هنا بشكل صحيح بعد. حاول مجدداً وسيتطور مستواك بلا شك! 💪' 
+                                        : 'يا بطل! لا توجد إجابات خاطئة هنا، لقد حصدت الدرجة الكاملة! 🌟🎉'}
                                     </p>
                                   </div>
+                                );
+                              }
 
-                                  {/* AI explain details drawer */}
-                                  <div className="pt-2" id="ai-review-question-connector">
-                                    {aiExplanations[question.id] ? (
-                                      <motion.div 
-                                        initial={{ opacity: 0, scale: 0.98 }}
-                                        animate={{ opacity: 1, scale: 1 }}
-                                        className="p-5 bg-indigo-50/30 dark:bg-indigo-950/20 border border-indigo-150 dark:border-indigo-900/40 rounded-3xl space-y-3"
-                                      >
-                                        <h4 className="font-extrabold text-indigo-900 dark:text-indigo-300 text-xs md:text-sm flex items-center gap-2">
-                                          <Bot className="w-5 h-5 text-indigo-600 animate-bounce cursor-pointer" />
-                                          <span>شرح وتوجيه المعلم المساعد بالذكاء الاصطناعي 🤖:</span>
-                                        </h4>
-                                        <div className="text-xs md:text-sm text-slate-700 dark:text-slate-350 font-normal leading-relaxed whitespace-pre-line text-right">
-                                          {aiExplanations[question.id]}
-                                        </div>
-                                      </motion.div>
-                                    ) : (
-                                      <button
-                                        onClick={() => {
-                                          explainWithAI(question.id, question.questionText, question.options, question.correctAnswer, question.explanation, question.category);
-                                        }}
-                                        disabled={aiExplainingId === question.id}
-                                        className="w-full py-3 px-4 rounded-xl font-bold text-xs bg-indigo-55/10 hover:bg-indigo-100/40 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200/50 dark:border-indigo-800/40 flex items-center justify-center gap-2 transition-all active:scale-98 cursor-pointer disabled:opacity-75 disabled:cursor-not-allowed"
-                                      >
-                                        {aiExplainingId === question.id ? (
-                                          <>
-                                            <Loader2 className="w-4 h-4 animate-spin text-indigo-650" />
-                                            <span>المعلم الإلكتروني يحلل التكتيكات السريعة الآن لمكافأة الجواب...</span>
-                                          </>
-                                        ) : (
-                                          <>
-                                            <Sparkles className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                                            <span>سَل المعلم الإلكتروني 🤖 (شرح مخصص وتكتيك الـ 30 ثانية)</span>
-                                          </>
-                                        )}
-                                      </button>
-                                    )}
+                              return filteredQuestionsWithIndices.map(({ question, originalIdx }) => {
+                                const selectedChoice = unitUserAnswers[originalIdx];
+                                const isCorrect = selectedChoice === question.correctAnswer;
+                                
+                                return (
+                                  <div 
+                                    key={`rev-card-${question.id}`}
+                                    className="bg-white border border-slate-200 dark:bg-slate-900 dark:border-slate-800/80 p-6 rounded-3xl space-y-5 shadow-xs text-right relative overflow-hidden"
+                                    id={`solution-review-card-${question.id}`}
+                                  >
+                                    <div className="flex items-center justify-between gap-4" id="topbar">
+                                      <span className={`px-2.5 py-1 text-[10px] font-black tracking-wider uppercase rounded-lg ${
+                                        isCorrect 
+                                          ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400' 
+                                          : 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-400'
+                                      }`}>
+                                        {isCorrect ? 'إجابة صحيحة ✔' : 'إجابة خاطئة ❌'}
+                                      </span>
+                                      <span className="text-xs text-slate-400 dark:text-slate-500 font-bold font-mono">س{originalIdx + 1}</span>
+                                    </div>
+
+                                    <p className="text-sm font-extrabold text-slate-800 dark:text-slate-200 leading-relaxed">
+                                      {question.questionText}
+                                    </p>
+
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3" id="choices font-sans">
+                                      {question.options?.map((opt) => {
+                                        const isSelected = selectedChoice === opt.key;
+                                        const isCorrectAnswer = question.correctAnswer === opt.key;
+                                        return (
+                                          <div
+                                            key={`sub-opt-${opt.key}`}
+                                            className={`p-3.5 rounded-xl border flex items-center gap-3 text-right text-xs sm:text-sm font-normal ${
+                                              isCorrectAnswer
+                                                ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/20 dark:bg-emerald-950/10 text-emerald-850 dark:text-emerald-400'
+                                                : isSelected
+                                                  ? 'border-rose-300 dark:border-rose-800 bg-rose-50/20 dark:bg-rose-950/10 text-rose-850 dark:text-rose-455'
+                                                  : 'border-slate-100 dark:border-slate-800'
+                                            }`}
+                                          >
+                                            <div className={`w-7 h-7 rounded-lg font-black text-xs flex items-center justify-center shrink-0 ${
+                                              isCorrectAnswer
+                                                ? 'bg-emerald-600 text-white'
+                                                : isSelected
+                                                  ? 'bg-rose-500 text-white'
+                                                  : 'bg-slate-55 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                                            }`}>
+                                              {opt.key}
+                                            </div>
+                                            <span>{opt.text}</span>
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+
+                                    {/* Explanation banner */}
+                                    <div className="bg-emerald-50/30 border border-emerald-100/50 dark:bg-emerald-950/10 dark:border-emerald-900/30 p-5 rounded-2xl space-y-2" id="expl">
+                                      <h5 className="font-extrabold text-sm text-[#027a48] dark:text-emerald-450 flex items-center gap-1.5">
+                                        <CheckCircle2 className="w-4 h-4" />
+                                        <span>الشرح والتفسير العلمي للحل:</span>
+                                      </h5>
+                                      <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-350 leading-relaxed whitespace-pre-line font-sans font-normal">
+                                        {question.explanation}
+                                      </p>
+                                    </div>
+
+                                    {/* AI explain details drawer */}
+                                    <div className="pt-2" id="ai-review-question-connector">
+                                      {aiExplanations[question.id] ? (
+                                        <motion.div 
+                                          initial={{ opacity: 0, scale: 0.98 }}
+                                          animate={{ opacity: 1, scale: 1 }}
+                                          className="p-5 bg-indigo-50/30 dark:bg-indigo-950/20 border border-indigo-150 dark:border-indigo-900/40 rounded-3xl space-y-3"
+                                        >
+                                          <h4 className="font-extrabold text-indigo-900 dark:text-indigo-300 text-xs md:text-sm flex items-center gap-2">
+                                            <Bot className="w-5 h-5 text-indigo-600 animate-bounce cursor-pointer" />
+                                            <span>شرح وتوجيه المعلم المساعد بالذكاء الاصطناعي 🤖:</span>
+                                          </h4>
+                                          <div className="text-xs md:text-sm text-slate-700 dark:text-slate-350 font-normal leading-relaxed whitespace-pre-line text-right">
+                                            {aiExplanations[question.id]}
+                                          </div>
+                                        </motion.div>
+                                      ) : (
+                                        <button
+                                          onClick={() => {
+                                            explainWithAI(question.id, question.questionText, question.options, question.correctAnswer, question.explanation, question.category);
+                                          }}
+                                          disabled={aiExplainingId === question.id}
+                                          className="w-full py-3 px-4 rounded-xl font-bold text-xs bg-indigo-55/10 hover:bg-indigo-100/40 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200/50 dark:border-indigo-800/40 flex items-center justify-center gap-2 transition-all active:scale-98 cursor-pointer disabled:opacity-75 disabled:cursor-not-allowed"
+                                        >
+                                          {aiExplainingId === question.id ? (
+                                            <>
+                                              <Loader2 className="w-4 h-4 animate-spin text-indigo-650" />
+                                              <span>المعلم الإلكتروني يحلل التكتيكات السريعة الآن لمكافأة الجواب...</span>
+                                            </>
+                                          ) : (
+                                            <>
+                                              <Sparkles className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                                              <span>سَل المعلم الإلكتروني 🤖 (شرح مخصص وتكتيك الـ 30 ثانية)</span>
+                                            </>
+                                          )}
+                                        </button>
+                                      )}
+                                    </div>
+
                                   </div>
-
-                                </div>
-                              );
-                            })}
+                                );
+                              });
+                            })()}
                           </div>
                         </div>
 
@@ -4863,6 +4940,7 @@ export default function App() {
                               onClick={() => {
                                 setCurrentSectionIndex(0);
                                 setSectionUserAnswers({});
+                                setSectionReviewFilter('all');
                                 setSectionExamCompleted(false);
                               }}
                               className="px-5 py-2.5 rounded-xl text-xs md:text-sm font-black text-slate-900 bg-amber-500 hover:bg-amber-600 transition-all duration-200 shadow-md shadow-amber-950/20 flex items-center gap-1.5 cursor-pointer hover:scale-[1.02] active:scale-[0.98]"
@@ -4875,6 +4953,7 @@ export default function App() {
                               onClick={() => {
                                 setActiveSectionQuestions([]);
                                 setSectionUserAnswers({});
+                                setSectionReviewFilter('all');
                                 setSectionExamCompleted(false);
                               }}
                               className="px-5 py-2.5 rounded-xl text-xs md:text-sm font-black text-white bg-slate-800 hover:bg-slate-700 border border-slate-705 transition-all duration-200 flex items-center gap-1 cursor-pointer hover:scale-[1.02] active:scale-[0.98]"
@@ -5112,111 +5191,182 @@ export default function App() {
 
                         {/* Review questions list */}
                         <div className="space-y-4 text-right" id="section-questions-review-list">
-                          <h5 className={`font-extrabold text-sm md:text-base border-r-4 border-amber-400 pr-3 ${isDarkMode ? 'text-white' : 'text-slate-800'}`}>
-                            مستند التصويب ومراجعة الفِقَر الـ ٦٠ لاختبار القسم:
-                          </h5>
+                          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-gray-200 dark:border-slate-800 pb-3" id="section-review-header-flex">
+                            <h5 className={`font-extrabold text-sm md:text-base border-r-4 border-amber-400 pr-3 ${isDarkMode ? 'text-white' : 'text-slate-800'}`}>
+                              مستند التصويب ومراجعة الفِقَر الـ ٦٠ لاختبار القسم:
+                            </h5>
+
+                            {/* Filters button group with beautiful styling */}
+                            <div className="flex flex-wrap items-center gap-2" id="section-review-filter-container">
+                              <button
+                                onClick={() => setSectionReviewFilter('all')}
+                                className={`px-4 py-2 text-xs font-black rounded-xl transition-all duration-200 cursor-pointer ${
+                                  sectionReviewFilter === 'all'
+                                    ? 'bg-indigo-600 text-white shadow-md'
+                                    : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-750 text-slate-700 dark:text-slate-300'
+                                }`}
+                                title="عرض الكل: لمشاهدة جميع الأسئلة وحلولها التفصيلية."
+                              >
+                                📌 عرض الكل ({activeSectionQuestions.length})
+                              </button>
+                              <button
+                                onClick={() => setSectionReviewFilter('correct')}
+                                className={`px-4 py-2 text-xs font-black rounded-xl transition-all duration-200 cursor-pointer flex items-center gap-1.5 ${
+                                  sectionReviewFilter === 'correct'
+                                    ? 'bg-emerald-600 text-white shadow-md'
+                                    : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-755 text-slate-700 dark:text-slate-300'
+                                }`}
+                                title="الصح: لعزل الأسئلة التي أجبت عليها بشكل صحيح لمراجعتها للشغف والاستدراك والتحفيز."
+                              >
+                                🟢 الصح ({activeSectionQuestions.filter((q, idx) => sectionUserAnswers[idx] === q.correctAnswer).length})
+                              </button>
+                              <button
+                                onClick={() => setSectionReviewFilter('incorrect')}
+                                className={`px-4 py-2 text-xs font-black rounded-xl transition-all duration-200 cursor-pointer flex items-center gap-1.5 ${
+                                  sectionReviewFilter === 'incorrect'
+                                    ? 'bg-rose-600 text-white shadow-md'
+                                    : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-755 text-slate-700 dark:text-slate-300'
+                                }`}
+                                title="الخطأ: للتركيز على نقاط الضعف والهفوات لتصحيح المفاهيم وتكتيك الـ 30 ثانية."
+                              >
+                                🔴 الخطأ ({activeSectionQuestions.filter((q, idx) => sectionUserAnswers[idx] !== q.correctAnswer).length})
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Explanatory banner for student coaching */}
+                          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 p-4 bg-slate-50 dark:bg-slate-900/40 border border-slate-200 dark:border-slate-800/60 rounded-3xl text-xs leading-relaxed font-semibold">
+                            <div className="text-slate-600 dark:text-slate-300">📌 <strong>عرض الكل:</strong> لمشاهدة جميع الأسئلة وحلولها التفصيلية.</div>
+                            <div className="text-emerald-700 dark:text-emerald-400">🟢 <strong>الصح:</strong> لعزل الأسئلة التي أجبت عليها بشكل صحيح لمراجعتها للشغف والاستدراك والتحفيز.</div>
+                            <div className="text-rose-700 dark:text-rose-400">🔴 <strong>الخطأ:</strong> للتركيز على نقاط الضعف والهفوات لتصحيح المفاهيم وتكتيك الـ 30 ثانية.</div>
+                          </div>
 
                           <div className="space-y-4">
-                            {activeSectionQuestions.map((q, idx) => {
-                              const userAns = sectionUserAnswers[idx];
-                              const isCorrect = userAns === q.correctAnswer;
-                              return (
-                                <div 
-                                  key={`section-review-${q.id}`}
-                                  className={`border rounded-2xl p-5 space-y-4 text-right ${isDarkMode ? 'bg-[#0c1b26] border-slate-800' : 'bg-white border-slate-200'}`}
-                                  id={`review-section-question-${idx}`}
-                                >
-                                  {/* Status indicator */}
-                                  <div className="flex items-center justify-between gap-4">
-                                    <span className="text-xs font-bold text-slate-500">السؤال رقم {idx + 1} • {q.category}</span>
-                                    <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                                      isCorrect 
-                                        ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/15'
-                                        : 'bg-rose-500/10 text-rose-400 border border-rose-500/15'
-                                    }`}>
-                                      {isCorrect ? 'إجابة صحيحة ✓' : 'إجابة خاطئة ✗'}
-                                    </span>
-                                  </div>
+                            {(() => {
+                              const filteredSecQuestions = activeSectionQuestions
+                                .map((q, originalIdx) => ({ q, originalIdx }))
+                                .filter(({ q, originalIdx }) => {
+                                  const userAns = sectionUserAnswers[originalIdx];
+                                  const isCorrect = userAns === q.correctAnswer;
+                                  if (sectionReviewFilter === 'correct') return isCorrect;
+                                  if (sectionReviewFilter === 'incorrect') return !isCorrect;
+                                  return true;
+                                });
 
-                                  {/* Question Text */}
-                                  <p className={`text-sm md:text-base font-bold leading-relaxed ${isDarkMode ? 'text-white' : 'text-slate-900'}`}>
-                                    {q.questionText}
-                                  </p>
-
-                                  {/* User answer vs correct answer */}
-                                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pb-3">
-                                    <div className={`p-3 rounded-xl border text-xs md:text-sm text-right ${isDarkMode ? 'bg-slate-850 border-slate-800' : 'bg-slate-50 border-slate-200/60'}`}>
-                                      <span className="text-slate-500 font-semibold block mb-0.5">خيارك المقترح:</span>
-                                      <span className={`font-bold ${isCorrect ? 'text-emerald-400' : 'text-rose-400'}`}>
-                                        (({userAns || 'لم تختر'})) - {q.options.find(o => o.key === userAns)?.text || 'لم يتم تحديد الخيار'}
-                                      </span>
-                                    </div>
-                                    <div className={`p-3 rounded-xl border text-xs md:text-sm text-right ${isDarkMode ? 'bg-emerald-500/5 border-emerald-500/15' : 'bg-emerald-50/20 border-emerald-150/50'}`}>
-                                      <span className="text-emerald-500/70 font-semibold block mb-0.5">الحل الصحيح والنتيجة المعتمدة:</span>
-                                      <span className="text-emerald-400 font-bold">
-                                        (({q.correctAnswer})) - {q.options.find(o => o.key === q.correctAnswer)?.text}
-                                      </span>
-                                    </div>
-                                  </div>
-
-                                  {/* Standard Explanation block */}
-                                  <div className={`p-4 border rounded-xl space-y-1.5 text-right ${isDarkMode ? 'bg-[#11222f]/70 border-slate-800/40' : 'bg-teal-50/20 border-teal-100/30'}`}>
-                                    <span className="text-teal-400 font-bold text-xs block">الشرح والتفسير لـ قياس:</span>
-                                    <p className={`text-xs md:text-sm leading-relaxed font-normal whitespace-pre-wrap ${isDarkMode ? 'text-slate-300' : 'text-slate-650'}`}>
-                                      {q.explanation}
+                              if (filteredSecQuestions.length === 0) {
+                                return (
+                                  <div className="text-center py-12 px-4 bg-slate-50 dark:bg-[#0c1b26] rounded-3xl border border-slate-200 dark:border-slate-800" id="section-filter-empty-state">
+                                    <p className="text-sm font-bold text-slate-500 dark:text-slate-400">
+                                      {sectionReviewFilter === 'correct' 
+                                        ? 'لم تُجب على أي من الأسئلة هنا بشكل صحيح بعد. حاول مجدداً وسيتطور مستواك بلا شك! 💪' 
+                                        : 'يا بطل! لا توجد إجابات خاطئة هنا، لقد حصدت الدرجة الكاملة! 🌟🎉'}
                                     </p>
                                   </div>
+                                );
+                              }
 
-                                  {/* Ask AI explainer action button */}
-                                  <div className="flex items-center justify-start gap-3 border-t border-slate-800/20 pt-3">
-                                    <button
-                                      onClick={() => explainWithAI(
-                                        q.id,
-                                        q.questionText,
-                                        q.options,
-                                        q.correctAnswer,
-                                        q.explanation,
-                                        q.category || (currentView === 'quantitative' ? 'قسم كمي' : 'قسم لفظي')
-                                      )}
-                                      className={`inline-flex items-center gap-2 px-4 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer shadow-inner ${isDarkMode ? 'bg-[#142633] text-indigo-400 border-indigo-500/20 hover:bg-[#182e3c]' : 'bg-slate-50 text-indigo-600 border-indigo-200 hover:bg-slate-100'}`}
-                                    >
-                                      <Bot className="w-3.5 h-3.5 text-indigo-400 animate-pulse" />
-                                      <span>سَل المعلم الإلكتروني 🤖 (تفسير وعصف ذهني ذكي)</span>
-                                    </button>
-                                  </div>
-
-                                  {/* Render AI explaining state */}
-                                  {aiExplainingId === q.id && (
-                                    <div className="p-4 bg-indigo-50/10 border border-indigo-50/30 rounded-xl flex items-center gap-3 animate-pulse text-right">
-                                      <div className="w-5 h-5 border-2 border-indigo-400 border-t-transparent rounded-full animate-spin shrink-0"></div>
-                                      <span className="text-xs text-indigo-300 font-bold text-right">يقوم المعلم الإلكتروني 🤖 بصياغة رد تفصيلي مخصص لك الآن، يرجى الانتظار ثوانٍ معدودة...</span>
+                              return filteredSecQuestions.map(({ q, originalIdx }) => {
+                                const userAns = sectionUserAnswers[originalIdx];
+                                const isCorrect = userAns === q.correctAnswer;
+                                return (
+                                  <div 
+                                    key={`section-review-${q.id}`}
+                                    className={`border rounded-2xl p-5 space-y-4 text-right ${isDarkMode ? 'bg-[#0c1b26] border-slate-800' : 'bg-white border-slate-200'}`}
+                                    id={`review-section-question-${originalIdx}`}
+                                  >
+                                    {/* Status indicator */}
+                                    <div className="flex items-center justify-between gap-4">
+                                      <span className="text-xs font-bold text-slate-500">السؤال رقم {originalIdx + 1} • {q.category}</span>
+                                      <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                                        isCorrect 
+                                          ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/15'
+                                          : 'bg-rose-500/10 text-rose-400 border border-rose-500/15'
+                                      }`}>
+                                        {isCorrect ? 'إجابة صحيحة ✓' : 'إجابة خاطئة ✗'}
+                                      </span>
                                     </div>
-                                  )}
 
-                                  {aiExplanations[q.id] && aiExplainingId !== q.id && (
-                                    <div className="p-4 bg-[#121c2c] border border-indigo-505/35 rounded-xl space-y-2 animate-fadeIn text-right">
-                                      <div className="flex items-center gap-2 font-black text-xs text-indigo-400 border-b border-indigo-500/10 pb-2">
-                                        <Sparkles className="w-3.5 h-3.5 text-amber-300 animate-pulse" />
-                                        <span>رد المعلم الذكي المعالج عبر (Gemini API):</span>
+                                    {/* Question Text */}
+                                    <p className={`text-sm md:text-base font-bold leading-relaxed ${isDarkMode ? 'text-white' : 'text-slate-900'}`}>
+                                      {q.questionText}
+                                    </p>
+
+                                    {/* User answer vs correct answer */}
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pb-3">
+                                      <div className={`p-3 rounded-xl border text-xs md:text-sm text-right ${isDarkMode ? 'bg-slate-850 border-slate-800' : 'bg-slate-50 border-slate-200/60'}`}>
+                                        <span className="text-slate-500 font-semibold block mb-0.5">خيارك المقترح:</span>
+                                        <span className={`font-bold ${isCorrect ? 'text-emerald-400' : 'text-rose-400'}`}>
+                                          (({userAns || 'لم تختر'})) - {q.options.find(o => o.key === userAns)?.text || 'لم يتم تحديد الخيار'}
+                                        </span>
                                       </div>
-                                      <p className={`text-xs md:text-sm leading-relaxed font-normal whitespace-pre-wrap ${isDarkMode ? 'text-slate-200' : 'text-slate-700'}`}>
-                                        {aiExplanations[q.id]}
+                                      <div className={`p-3 rounded-xl border text-xs md:text-sm text-right ${isDarkMode ? 'bg-emerald-500/5 border-emerald-500/15' : 'bg-emerald-50/20 border-emerald-150/50'}`}>
+                                        <span className="text-emerald-500/70 font-semibold block mb-0.5">الحل الصحيح والنتيجة المعتمدة:</span>
+                                        <span className="text-emerald-400 font-bold">
+                                          (({q.correctAnswer})) - {q.options.find(o => o.key === q.correctAnswer)?.text}
+                                        </span>
+                                      </div>
+                                    </div>
+
+                                    {/* Standard Explanation block */}
+                                    <div className={`p-4 border rounded-xl space-y-1.5 text-right ${isDarkMode ? 'bg-[#11222f]/70 border-slate-800/40' : 'bg-teal-50/20 border-teal-100/30'}`}>
+                                      <span className="text-teal-400 font-bold text-xs block">الشرح والتفسير لـ قياس:</span>
+                                      <p className={`text-xs md:text-sm leading-relaxed font-normal whitespace-pre-wrap ${isDarkMode ? 'text-slate-300' : 'text-slate-650'}`}>
+                                        {q.explanation}
                                       </p>
                                     </div>
-                                  )}
 
-                                </div>
-                              );
-                            })}
+                                    {/* Ask AI explainer action button */}
+                                    <div className="flex items-center justify-start gap-3 border-t border-slate-800/20 pt-3">
+                                      <button
+                                        onClick={() => explainWithAI(
+                                          q.id,
+                                          q.questionText,
+                                          q.options,
+                                          q.correctAnswer,
+                                          q.explanation,
+                                          q.category || (currentView === 'quantitative' ? 'قسم كمي' : 'قسم لفظي')
+                                        )}
+                                        className={`inline-flex items-center gap-2 px-4 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer shadow-inner ${isDarkMode ? 'bg-[#142633] text-indigo-400 border-indigo-500/20 hover:bg-[#182e3c]' : 'bg-slate-50 text-indigo-600 border-indigo-200 hover:bg-slate-100'}`}
+                                      >
+                                        <Bot className="w-3.5 h-3.5 text-indigo-400 animate-pulse" />
+                                        <span>سَل المعلم الإلكتروني 🤖 (تفسير وعصف ذهني ذكي)</span>
+                                      </button>
+                                    </div>
+
+                                    {/* Render AI explaining state */}
+                                    {aiExplainingId === q.id && (
+                                      <div className="p-4 bg-indigo-50/10 border border-indigo-50/30 rounded-xl flex items-center gap-3 animate-pulse text-right">
+                                        <div className="w-5 h-5 border-2 border-indigo-400 border-t-transparent rounded-full animate-spin shrink-0"></div>
+                                        <span className="text-xs text-indigo-300 font-bold text-right">يقوم المعلم الإلكتروني 🤖 بصياغة رد تفصيلي مخصص لك الآن، يرجى الانتظار ثوانٍ معدودة...</span>
+                                      </div>
+                                    )}
+
+                                    {aiExplanations[q.id] && aiExplainingId !== q.id && (
+                                      <div className="p-4 bg-[#121c2c] border border-indigo-505/35 rounded-xl space-y-2 animate-fadeIn text-right">
+                                        <div className="flex items-center gap-2 font-black text-xs text-indigo-400 border-b border-indigo-500/10 pb-2">
+                                          <Sparkles className="w-3.5 h-3.5 text-amber-300 animate-pulse" />
+                                          <span>رد المعلم الذكي المعالج عبر (Gemini API):</span>
+                                        </div>
+                                        <p className={`text-xs md:text-sm leading-relaxed font-normal whitespace-pre-wrap ${isDarkMode ? 'text-slate-200' : 'text-slate-700'}`}>
+                                          {aiExplanations[q.id]}
+                                        </p>
+                                      </div>
+                                    )}
+
+                                  </div>
+                                );
+                              });
+                            })()}
                           </div>
                         </div>
 
                         {/* Reset page/Try again triggers */}
-                        <div className="flex items-center justify-center gap-4 pt-6 border-t border-slate-800/60">
+                        <div className="flex items-center justify-center gap-4 pt-6 border-t border-slate-800/60 font-sans">
                           <button
                             onClick={() => {
                               setCurrentSectionIndex(0);
                               setSectionUserAnswers({});
+                              setSectionReviewFilter('all');
                               setSectionExamCompleted(false);
                             }}
                             className="px-6 py-3 rounded-2xl text-xs md:text-sm font-black text-slate-900 bg-amber-500 hover:bg-amber-600 transition-all duration-200 shadow-md shadow-amber-950/20 flex items-center gap-1.5 cursor-pointer"
@@ -5229,6 +5379,7 @@ export default function App() {
                             onClick={() => {
                               setActiveSectionQuestions([]);
                               setSectionUserAnswers({});
+                              setSectionReviewFilter('all');
                               setSectionExamCompleted(false);
                             }}
                             className="px-6 py-3 rounded-2xl text-xs md:text-sm font-black text-white bg-slate-800 hover:bg-slate-700 border border-slate-700 transition-all duration-200 flex items-center gap-1 cursor-pointer"
@@ -5612,7 +5763,7 @@ export default function App() {
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="max-w-4xl mx-auto space-y-6"
+              className="w-full space-y-6"
               id="view-results-dashboard-panel"
             >
               {/* Grand congratulations panel */}
@@ -5984,47 +6135,201 @@ export default function App() {
                     </div>
 
                     {/* Subheading list explaining results questions by items */}
-                    <div className="border-t border-slate-150 pt-6 space-y-4 text-right" id="results-breakdown-subpannel">
-                      <h4 className="font-extrabold text-slate-800 text-base leading-relaxed flex items-center gap-2">
-                        <Star className="text-amber-500 fill-amber-500 w-5 h-5 animate-pulse" />
-                        <span>تفصيل مراجعتك وتفنيد الإجابات بالكامل:</span>
-                      </h4>
+                    <div className="border-t border-slate-150 pt-6 space-y-4 text-right animate-fadeIn" id="results-breakdown-subpannel">
+                      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 pb-3" id="comprehensive-review-header-flex">
+                        <h4 className="font-extrabold text-slate-850 text-base leading-relaxed flex items-center gap-2">
+                          <Star className="text-amber-500 fill-amber-500 w-5 h-5 animate-pulse" />
+                          <span>تفصيل مراجعتك وتفنيد الإجابات بالكامل:</span>
+                        </h4>
 
-                      <div className="space-y-4 max-h-[350px] overflow-y-auto pr-2 scrollbar-thin" id="results-answers-scrollpane">
-                        {examReport.answersLog.map((log, logIdx) => (
-                          <div 
-                            key={logIdx} 
-                            className={`p-4 rounded-2xl border text-right space-y-3 transition-colors ${
-                              log.isCorrect ? 'bg-emerald-50/20 border-emerald-150' : 'bg-rose-50/20 border-rose-150'
+                        {/* Filters button group with beautiful styling */}
+                        <div className="flex flex-wrap items-center gap-2 font-sans" id="comprehensive-review-filter-container">
+                          <button
+                            onClick={() => setComprehensiveReviewFilter('all')}
+                            type="button"
+                            className={`px-4 py-2 text-xs font-black rounded-xl transition-all duration-200 cursor-pointer ${
+                              comprehensiveReviewFilter === 'all'
+                                ? 'bg-indigo-600 text-white shadow-md'
+                                : 'bg-slate-105 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-755 text-slate-700 dark:text-slate-300'
                             }`}
-                            id={`result-item-card-${logIdx}`}
+                            title="عرض الكل: لمشاهدة جميع الأسئلة وحلولها التفصيلية."
                           >
-                            {/* Upper tracking info */}
-                            <div className="flex items-center justify-between text-xs font-bold text-slate-400" id="result-item-card-top font-mono">
-                              <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[9.5px]">سؤال رقم {logIdx + 1} ({log.question.category})</span>
-                              {/* Success or warning indicators */}
-                              <span className={log.isCorrect ? 'text-emerald-700 font-extrabold flex items-center gap-1' : 'text-rose-700 font-extrabold flex items-center gap-1'}>
-                                {log.isCorrect ? <Check className="w-4 h-4" /> : <XCircle className="w-4 h-4" />}
-                                {log.isCorrect ? 'إجابة صحيحة' : 'إجابة خاطئة'}
-                              </span>
-                            </div>
+                            📌 عرض الكل ({examReport.answersLog.length})
+                          </button>
+                          <button
+                            onClick={() => setComprehensiveReviewFilter('correct')}
+                            type="button"
+                            className={`px-4 py-2 text-xs font-black rounded-xl transition-all duration-200 cursor-pointer flex items-center gap-1.5 ${
+                              comprehensiveReviewFilter === 'correct'
+                                ? 'bg-emerald-600 text-white shadow-md'
+                                : 'bg-slate-105 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-755 text-slate-705 dark:text-slate-300'
+                            }`}
+                            title="الصح: لعزل الأسئلة التي أجبت عليها بشكل صحيح لمراجعتها للشغف والاستدراك والتحفيز."
+                          >
+                            🟢 الصح ({examReport.answersLog.filter(l => l.isCorrect).length})
+                          </button>
+                          <button
+                            onClick={() => setComprehensiveReviewFilter('incorrect')}
+                            type="button"
+                            className={`px-4 py-2 text-xs font-black rounded-xl transition-all duration-200 cursor-pointer flex items-center gap-1.5 ${
+                              comprehensiveReviewFilter === 'incorrect'
+                                ? 'bg-rose-600 text-white shadow-md'
+                                : 'bg-slate-105 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-755 text-slate-705 dark:text-slate-300'
+                            }`}
+                            title="الخطأ: للتركيز على نقاط الضعف والهفوات لتصحيح المفاهيم وتكتيك الـ 30 ثانية."
+                          >
+                            🔴 الخطأ ({examReport.answersLog.filter(l => !l.isCorrect).length})
+                          </button>
+                        </div>
+                      </div>
 
-                            {/* Question Text */}
-                            <p className="text-sm font-extrabold text-slate-900 leading-relaxed font-sans">{log.question.questionText}</p>
+                      {/* Explanatory banner for student coaching */}
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 p-4 bg-slate-50 border border-slate-150 rounded-3xl text-xs leading-relaxed font-semibold">
+                        <div className="text-slate-650">📌 <strong>عرض الكل:</strong> لمشاهدة جميع الأسئلة وحلولها التفصيلية.</div>
+                        <div className="text-emerald-700">🟢 <strong>الصح:</strong> لعزل الأسئلة التي أجبت عليها بشكل صحيح لمراجعتها للشغف والاستدراك والتحفيز.</div>
+                        <div className="text-rose-700">🔴 <strong>الخطأ:</strong> للتركيز على نقاط الضعف والهفوات لتصحيح المفاهيم وتكتيك الـ 30 ثانية.</div>
+                      </div>
 
-                            {/* Option choices values */}
-                            <div className="flex flex-wrap items-center gap-4 text-xs font-semibold text-slate-650" id="result-choices-values font-mono">
-                              <span>إجابتك: <strong className={log.isCorrect ? 'text-emerald-700 font-extrabold' : 'text-rose-700 font-extrabold'}>{log.chosenKey || 'غير محدد'}</strong></span>
-                              <span>الإجابة الأصح والمثبتة: <strong className="text-emerald-700 font-extrabold">{log.question.correctAnswer}</strong></span>
-                            </div>
+                      <div className="space-y-4 max-h-[450px] overflow-y-auto pr-2 scrollbar-thin" id="results-answers-scrollpane font-sans">
+                        {(() => {
+                          const filteredLogs = examReport.answersLog.filter(log => {
+                            if (comprehensiveReviewFilter === 'correct') return log.isCorrect;
+                            if (comprehensiveReviewFilter === 'incorrect') return !log.isCorrect;
+                            return true;
+                          });
 
-                            {/* Expanding accordion scientific summary */}
-                            <div className="bg-white/85 p-3 rounded-xl border border-slate-150/60 text-xs text-slate-500 leading-relaxed font-normal whitespace-pre-line" id="result-explanation">
-                              <span className="font-extrabold text-slate-800 block mb-1">💡 تفسير علمي وشرح:</span>
-                              {log.question.explanation}
-                            </div>
-                          </div>
-                        ))}
+                          if (filteredLogs.length === 0) {
+                            return (
+                              <div className="text-center py-12 px-4 bg-slate-50 rounded-3xl border border-slate-150" id="comprehensive-filter-empty-state">
+                                <p className="text-sm font-bold text-slate-500 leading-relaxed">
+                                  {comprehensiveReviewFilter === 'correct' 
+                                    ? 'لم تُجب على أي من الأسئلة هنا بشكل صحيح بعد. حاول مجدداً وسيتطور مستواك بلا شك! 💪' 
+                                    : 'يا بطل! لا توجد إجابات خاطئة هنا، لقد حصدت الدرجة الكاملة! 🌟🎉'}
+                                </p>
+                              </div>
+                            );
+                          }
+
+                          return filteredLogs.map((log, logIdx) => {
+                            const originalIdx = examReport.answersLog.indexOf(log);
+                            const selectedChoice = log.chosenKey;
+                            const isCorrect = log.isCorrect;
+                            
+                            return (
+                              <div 
+                                key={originalIdx} 
+                                className="bg-white dark:bg-[#0b1320] border border-slate-200 dark:border-slate-800/60 p-6 rounded-3xl space-y-4 shadow-sm text-right relative overflow-hidden transition-all duration-200"
+                                id={`result-item-card-${originalIdx}`}
+                              >
+                                {/* Upper tracking info */}
+                                <div className="flex items-center justify-between gap-4" id="comprehensive-card-top">
+                                  <span className="text-xs sm:text-xs font-black text-slate-400 dark:text-slate-550 font-mono">س{originalIdx + 1}</span>
+                                  <span className={`px-2.5 py-1 text-[10px] font-black tracking-wider uppercase rounded-lg ${
+                                    isCorrect 
+                                      ? 'bg-emerald-50 dark:bg-[#132c25] text-emerald-700 dark:text-emerald-450 border border-emerald-150 dark:border-emerald-500/10' 
+                                      : 'bg-rose-50 dark:bg-[#2d121c] text-rose-700 dark:text-rose-450 border border-rose-150 dark:border-rose-500/10'
+                                  }`}>
+                                    {isCorrect ? 'إجابة صحيحة ✔' : 'إجابة خاطئة ❌'}
+                                  </span>
+                                </div>
+
+                                {/* Question Text */}
+                                <p className="text-sm font-extrabold text-slate-900 dark:text-white leading-relaxed text-right font-sans">
+                                  {log.question.questionText}
+                                </p>
+
+                                {/* Options Grid as shown in the image */}
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3" id="comprehensive-choices">
+                                  {log.question.options?.map((opt) => {
+                                    const isSelected = selectedChoice === opt.key;
+                                    const isCorrectAnswer = log.question.correctAnswer === opt.key;
+                                    return (
+                                      <div
+                                        key={`comp-opt-${opt.key}`}
+                                        className={`p-3.5 rounded-2xl border flex items-center gap-3 text-right text-xs sm:text-sm font-normal transition-all ${
+                                          isCorrectAnswer
+                                            ? 'border-emerald-300 dark:border-emerald-550/40 bg-emerald-50/10 dark:bg-emerald-500/5 text-emerald-850 dark:text-emerald-400'
+                                            : isSelected
+                                              ? 'border-rose-300 dark:border-rose-500/40 bg-rose-50/10 dark:bg-rose-500/5 text-rose-850 dark:text-rose-455'
+                                              : 'border-slate-100 dark:border-slate-800/80 bg-white dark:bg-[#0c1424]/40 text-slate-700 dark:text-slate-300'
+                                        }`}
+                                      >
+                                        <div className={`w-7 h-7 rounded-lg font-black text-xs flex items-center justify-center shrink-0 ${
+                                          isCorrectAnswer
+                                            ? 'bg-emerald-600 text-white'
+                                            : isSelected
+                                              ? 'bg-rose-500 text-white'
+                                              : 'bg-slate-100 dark:bg-[#1a2536] text-slate-705 dark:text-slate-300'
+                                        }`}>
+                                          {opt.key}
+                                        </div>
+                                        <span className="font-extrabold text-[11px] sm:text-xs md:text-sm text-slate-800 dark:text-slate-200">{opt.text}</span>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+
+                                {/* Explanation Banner matching image style perfectly */}
+                                <div className="bg-emerald-500/5 border border-emerald-500/10 p-5 rounded-2xl space-y-2 mt-4 text-right" id="comp-expl">
+                                  <h5 className="font-extrabold text-[#027a48] dark:text-[#5ce1af] text-sm flex items-center gap-1.5 justify-start">
+                                    <CheckCircle2 className="w-4 h-4 text-emerald-500 dark:text-emerald-400" />
+                                    <span>الشرح والتفسير العلمي للحل:</span>
+                                  </h5>
+                                  <p className="text-xs sm:text-sm text-slate-755 dark:text-[#a0afc4] leading-relaxed whitespace-pre-line font-medium">
+                                    {log.question.explanation}
+                                  </p>
+                                </div>
+
+                                {/* AI explaining block */}
+                                <div className="pt-2" id="ai-review-question-connector-comp">
+                                  {aiExplanations[log.question.id] ? (
+                                    <motion.div 
+                                      initial={{ opacity: 0, scale: 0.98 }}
+                                      animate={{ opacity: 1, scale: 1 }}
+                                      className="p-5 bg-indigo-50/30 dark:bg-[#0c1424]/80 border border-indigo-150 dark:border-indigo-900/40 rounded-3xl space-y-3"
+                                    >
+                                      <h4 className="font-extrabold text-indigo-900 dark:text-[#9eaafd] text-xs md:text-sm flex items-center gap-2">
+                                        <Bot className="w-5 h-5 text-indigo-600 animate-bounce cursor-pointer" />
+                                        <span>شرح وتوجيه المعلم المساعد بالذكاء الاصطناعي 🤖:</span>
+                                      </h4>
+                                      <div className="text-xs md:text-sm text-slate-700 dark:text-slate-300 font-normal leading-relaxed whitespace-pre-line text-right">
+                                        {aiExplanations[log.question.id]}
+                                      </div>
+                                    </motion.div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        explainWithAI(
+                                          log.question.id, 
+                                          log.question.questionText, 
+                                          log.question.options, 
+                                          log.question.correctAnswer, 
+                                          log.question.explanation, 
+                                          log.question.category || 'الاختبار الشامل'
+                                        );
+                                      }}
+                                      disabled={aiExplainingId === log.question.id}
+                                      className="w-full py-3.5 px-4 rounded-xl font-bold text-xs bg-indigo-50/5 hover:bg-[#0c1424]/20 dark:bg-[#0a111b] dark:hover:bg-[#0e1826] text-indigo-700 dark:text-indigo-400 border border-indigo-200/50 dark:border-indigo-950/60 justify-center flex items-center gap-2 transition-all active:scale-98 cursor-pointer disabled:opacity-75 disabled:cursor-not-allowed"
+                                    >
+                                      {aiExplainingId === log.question.id ? (
+                                        <>
+                                          <Loader2 className="w-4 h-4 animate-spin text-indigo-650 dark:text-indigo-400" />
+                                          <span>المعلم الإلكتروني يحلل التكتيكات السريعة الآن لمكافأة الجواب...</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Sparkles className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 animate-pulse" />
+                                          <span>سَل المعلم الإلكتروني 🤖 (شرح مخصص وتكتيك الـ 30 ثانية)</span>
+                                        </>
+                                      )}
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          });
+                        })()}
                       </div>
 
                     </div>
@@ -6037,7 +6342,10 @@ export default function App() {
               <div className="flex justify-center" id="results-footer-triggers">
                 <button
                   id="btn-back-to-home-from-results"
-                  onClick={() => setCurrentView('dashboard')}
+                  onClick={() => {
+                    setCurrentView('dashboard');
+                    setComprehensiveReviewFilter('all');
+                  }}
                   className="px-8 py-3.5 bg-slate-950 hover:bg-slate-900 text-white font-extrabold text-sm rounded-2xl transition-all shadow-md active:scale-95 text-center flex items-center gap-1.5 cursor-pointer"
                 >
                   <Home className="w-4.5 h-4.5" />

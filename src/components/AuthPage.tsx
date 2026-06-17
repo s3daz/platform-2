@@ -14,7 +14,7 @@ import {
   Eye,
   EyeOff
 } from 'lucide-react';
-import { isSupabaseConfigured, saveStudentProfile, fetchStudentProfile } from '../lib/supabaseClient';
+import { isSupabaseConfigured, saveStudentProfile, fetchStudentProfile, signUpStudent, signInStudent } from '../lib/supabaseClient';
 
 interface AuthPageProps {
   isDarkMode: boolean;
@@ -47,6 +47,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   const [regAgreed, setRegAgreed] = useState(true);
   const [regError, setRegError] = useState('');
   const [isRegistering, setIsRegistering] = useState(false);
+  const [regSuccessMessage, setRegSuccessMessage] = useState<string | null>(null);
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -61,19 +62,12 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     
     try {
       if (isSupabaseConfigured()) {
-        const profile = await fetchStudentProfile(loginEmail);
+        const result = await signInStudent(loginEmail, loginPassword);
         setIsLoggingIn(false);
-        if (profile) {
-          onAuthSuccess(profile);
+        if (result.success && result.user) {
+          onAuthSuccess(result.user);
         } else {
-          // Auto-registration on first login for smooth frictionless student onboard
-          const newProfile = {
-            name: loginEmail.split('@')[0] || 'طالب متميز',
-            email: loginEmail,
-            targetScore: '+95 (تفوق وتميز)'
-          };
-          await saveStudentProfile(newProfile);
-          onAuthSuccess(newProfile);
+          setLoginError(result.error || 'عذراً، فشل تسجيل الدخول. يرجى التحقق من صحة البريد وكلمة المرور.');
         }
       } else {
         setTimeout(() => {
@@ -85,14 +79,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           });
         }, 800);
       }
-    } catch (err) {
-      console.error("Supabase login sync error, fall backing to local flow:", err);
+    } catch (err: any) {
+      console.error("Supabase login auth error:", err);
       setIsLoggingIn(false);
-      onAuthSuccess({
-        name: loginEmail.split('@')[0] || 'طالب متميز',
-        email: loginEmail,
-        targetScore: '+95 (تفوق وتميز)'
-      });
+      setLoginError('حدث خطأ غير متوقع أثناء الاتصال بخادم تسجيل الدخول.');
     }
   };
 
@@ -118,26 +108,39 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     setIsRegistering(true);
 
     try {
-      const regUser = {
-        name: regName,
-        email: regEmail,
-        targetScore: regTargetScore
-      };
-      
       if (isSupabaseConfigured()) {
-        await saveStudentProfile(regUser);
+        const result = await signUpStudent({
+          name: regName,
+          email: regEmail,
+          password: regPassword,
+          targetScore: regTargetScore
+        });
+        
+        setIsRegistering(false);
+        
+        if (result.success) {
+          if (result.sessionMessage) {
+            setRegSuccessMessage(result.sessionMessage);
+          } else if (result.user) {
+            onAuthSuccess(result.user);
+          }
+        } else {
+          setRegError(result.error || 'فشل تسجيل الحساب، الرجاء المحاولة مجدداً.');
+        }
+      } else {
+        setTimeout(() => {
+          setIsRegistering(false);
+          onAuthSuccess({
+            name: regName,
+            email: regEmail,
+            targetScore: regTargetScore
+          });
+        }, 800);
       }
-      
-      setIsRegistering(false);
-      onAuthSuccess(regUser);
-    } catch (err) {
+    } catch (err: any) {
       console.error("Supabase register error:", err);
       setIsRegistering(false);
-      onAuthSuccess({
-        name: regName,
-        email: regEmail,
-        targetScore: regTargetScore
-      });
+      setRegError('حدث خطأ غير متوقع أثناء الاتصال بخادم إنشاء الحساب.');
     }
   };
 
@@ -218,7 +221,29 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
         {/* Content switch */}
         <div className="p-6">
-          {activeTab === 'login' ? (
+          {regSuccessMessage ? (
+            <div className="text-center space-y-5 py-4 font-sans">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-100 dark:bg-emerald-900/30">
+                <CheckCircle2 className="h-8 w-8 text-emerald-600 dark:text-emerald-400 animate-pulse" />
+              </div>
+              <div className="space-y-2">
+                <h3 className="text-sm font-black text-slate-800 dark:text-white">تفقد بريدك الإلكتروني 📥</h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed px-2 font-semibold">
+                  {regSuccessMessage}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setRegSuccessMessage(null);
+                  setActiveTab('login');
+                }}
+                className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-black rounded-xl text-xs shadow-md shadow-emerald-950/20 transition-all cursor-pointer"
+              >
+                الذهاب لصفحة تسجيل الدخول 🔐
+              </button>
+            </div>
+          ) : activeTab === 'login' ? (
             <form onSubmit={handleLoginSubmit} className="space-y-4">
               {loginError && (
                 <div className="p-3 bg-rose-500/10 border border-rose-500/20 text-rose-500 rounded-xl text-[11px] font-bold">
@@ -427,21 +452,6 @@ export const AuthPage: React.FC<AuthPageProps> = ({
               </button>
             </form>
           )}
-
-          {/* Quick Evaluate presets */}
-          <div className="mt-6 pt-5 border-t border-slate-100 dark:border-slate-800 select-none text-center space-y-3">
-            <span className="text-[10px] uppercase font-black text-slate-400 block tracking-wider">
-              تقييم سريع وبدون إدخال بيانات
-            </span>
-            <button
-              type="button"
-              onClick={triggerDemoAccount}
-              className="w-full py-2.5 bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 border border-amber-500/10 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-            >
-              <Sparkles className="w-4 h-4 animate-pulse" />
-              <span>دخول سريع بحساب سعد الزهراني (المعيار الكامل) 🇸🇦</span>
-            </button>
-          </div>
         </div>
 
       </div>
